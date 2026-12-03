@@ -5,7 +5,10 @@ from groq import Groq
 
 load_dotenv()
 app = Flask(__name__)
-client = Groq(api_key=os.environ["GROQ_API_KEY"])
+
+# .strip() removes accidental spaces / new lines pasted with the key
+API_KEY = os.environ["GROQ_API_KEY"].strip().strip('"').strip("'")
+client = Groq(api_key=API_KEY)
 
 HALLUCINATIONS = {"thank you.", "thanks for watching!", "thank you", "you", "bye.", "."}
 ALLOWED_MODELS = {"whisper-large-v3-turbo", "whisper-large-v3"}
@@ -13,6 +16,23 @@ ALLOWED_MODELS = {"whisper-large-v3-turbo", "whisper-large-v3"}
 @app.route("/")
 def index():
     return send_from_directory("templates", "index.html")
+
+@app.route("/health")
+def health():
+    """Open /health in the browser to see why Groq can't be reached (remove later)."""
+    info = {
+        "key_present": bool(API_KEY),
+        "key_starts_with_gsk": API_KEY.startswith("gsk_"),
+        "key_length": len(API_KEY),
+    }
+    try:
+        client.models.list()
+        info["groq"] = "ok"
+    except Exception as e:
+        info["groq"] = "failed"
+        info["error"] = str(e)
+        info["cause"] = repr(getattr(e, "__cause__", None))
+    return jsonify(info)
 
 @app.route("/transcribe", methods=["POST"])
 def transcribe():
@@ -26,7 +46,7 @@ def transcribe():
     model = request.form.get("model", "whisper-large-v3-turbo")
     if model not in ALLOWED_MODELS:
         model = "whisper-large-v3-turbo"
-    prompt = request.form.get("prompt", "").strip()[-220:]   # previous words = context
+    prompt = request.form.get("prompt", "").strip()[-220:]
 
     try:
         kwargs = dict(
@@ -42,12 +62,12 @@ def transcribe():
 
         low = text.lower()
         if low in HALLUCINATIONS or (prompt and len(low) > 3 and low in prompt.lower()):
-            text = ""   # silence hallucination, or Whisper just echoed the context
+            text = ""
         print(f"[ok] {model} {len(data)//1024} KB -> {text!r}")
         return jsonify(text=text)
     except Exception as e:
         msg = str(e)
-        print("[error]", msg)
+        print("[error]", msg, "| cause:", repr(getattr(e, "__cause__", None)))
         code = 429 if ("429" in msg or "rate" in msg.lower()) else 500
         return jsonify(error=msg), code
 
